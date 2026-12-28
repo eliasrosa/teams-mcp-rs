@@ -1281,6 +1281,13 @@ fn message_body(
     let ranges = mention_ranges(&reply.text, &reply.mentions).ok_or(AppError::InvalidInput)?;
     for (item, (range, index)) in ranges.into_iter().enumerate() {
         let mention = &reply.mentions[index];
+        // Teams marks everyone by naming the conversation itself.
+        let everyone = !mention.user_id.starts_with("8:orgid:");
+        if everyone
+            && !matches!(&reply.target, Target::Chat { chat_id } if *chat_id == mention.user_id)
+        {
+            return Err(AppError::InvalidInput);
+        }
         content.push_str(&linked_html(&reply.text[end..range.start]));
         content.push_str(&format!(
             "<span itemscope=\"\" itemtype=\"http://schema.skype.com/Mention\" itemid=\"{item}\">{}</span>",
@@ -1289,7 +1296,7 @@ fn message_body(
         people.push(serde_json::json!({
             "itemid": item.to_string(),
             "mri": mention.user_id,
-            "mentionType": "person",
+            "mentionType": if everyone { "everyone" } else { "person" },
             "displayName": mention.text,
         }));
         end = range.end;
@@ -1417,6 +1424,27 @@ mod tests {
             reply.mentions = mentions;
             assert!(message_body(&reply, None, "1").is_err());
         }
+    }
+
+    #[test]
+    fn everyone_can_be_mentioned_only_in_the_target_chat() {
+        let chat = "19:everyone@thread.v2";
+        let mut reply = reply("Hi @todos!");
+        reply.target = Target::Chat {
+            chat_id: chat.into(),
+        };
+        reply.mentions = vec![Mention {
+            text: "@todos".into(),
+            user_id: chat.into(),
+        }];
+        let body = message_body(&reply, None, "1").unwrap();
+        let mentions: serde_json::Value =
+            serde_json::from_str(body["properties"]["mentions"].as_str().unwrap()).unwrap();
+        assert_eq!(mentions[0]["mentionType"], "everyone");
+        assert_eq!(mentions[0]["mri"], chat);
+
+        reply.mentions[0].user_id = "19:another@thread.v2".into();
+        assert!(message_body(&reply, None, "1").is_err());
     }
 
     #[test]

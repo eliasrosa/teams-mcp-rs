@@ -209,7 +209,7 @@ pub struct ProposeReplyRequest {
 pub struct Mention {
     #[schemars(description = "Name exactly as it appears in the reply text. Its first occurrence becomes the mention.")]
     pub text: String,
-    #[schemars(description = "author.id of a fetched message, such as 8:orgid:<uuid>")]
+    #[schemars(description = "author.id of a fetched message, such as 8:orgid:<uuid>. To notify everyone in the chat, use the target chat_id itself, with text such as @todos.")]
     pub user_id: String,
 }
 
@@ -1442,8 +1442,11 @@ pub(crate) fn mention_ranges(
     }
     let mut ranges = Vec::new();
     for (index, mention) in mentions.iter().enumerate() {
-        let person = mention.user_id.strip_prefix("8:orgid:")?;
-        if person.len() != 36 || Uuid::parse_str(person).is_err() || mention.text.trim().is_empty() {
+        let known = match mention.user_id.strip_prefix("8:orgid:") {
+            Some(person) => person.len() == 36 && Uuid::parse_str(person).is_ok(),
+            None => mention.user_id.starts_with("19:") && mention.user_id.ends_with("@thread.v2"),
+        };
+        if !known || mention.text.trim().is_empty() {
             return None;
         }
         let start = text.find(&mention.text)?;
