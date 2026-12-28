@@ -1278,16 +1278,11 @@ fn message_body(
     content.push_str("<p>");
     let mut end = 0;
     let mut people = Vec::new();
-    let ranges = mention_ranges(&reply.text, &reply.mentions).ok_or(AppError::InvalidInput)?;
+    let ranges = mention_ranges(&reply.target, &reply.text, &reply.mentions).ok_or(AppError::InvalidInput)?;
     for (item, (range, index)) in ranges.into_iter().enumerate() {
         let mention = &reply.mentions[index];
         // Teams marks everyone by naming the conversation itself.
         let everyone = !mention.user_id.starts_with("8:orgid:");
-        if everyone
-            && !matches!(&reply.target, Target::Chat { chat_id } if *chat_id == mention.user_id)
-        {
-            return Err(AppError::InvalidInput);
-        }
         content.push_str(&linked_html(&reply.text[end..range.start]));
         content.push_str(&format!(
             "<span itemscope=\"\" itemtype=\"http://schema.skype.com/Mention\" itemid=\"{item}\">{}</span>",
@@ -1427,24 +1422,27 @@ mod tests {
     }
 
     #[test]
-    fn everyone_can_be_mentioned_only_in_the_target_chat() {
-        let chat = "19:everyone@thread.v2";
-        let mut reply = reply("Hi @todos!");
-        reply.target = Target::Chat {
-            chat_id: chat.into(),
-        };
-        reply.mentions = vec![Mention {
-            text: "@todos".into(),
-            user_id: chat.into(),
-        }];
+    fn everyone_and_a_person_can_be_mentioned_in_the_same_reply() {
+        let ana = "8:orgid:aaaaaaaa-0000-0000-0000-000000000001";
+        let chat = "19:fictional-chat@thread.v2";
+        let mut reply = reply("Hi @everyone, Ana has the notes.");
+        reply.mentions = vec![
+            Mention { text: "Ana".into(), user_id: ana.into() },
+            Mention { text: "@everyone".into(), user_id: chat.into() },
+        ];
         let body = message_body(&reply, None, "1").unwrap();
+        let content = body["content"].as_str().unwrap();
+        assert!(content.contains("itemid=\"0\">@everyone</span>, <span"));
+        assert!(content.contains("itemid=\"1\">Ana</span> has the notes.</p>"));
         let mentions: serde_json::Value =
             serde_json::from_str(body["properties"]["mentions"].as_str().unwrap()).unwrap();
-        assert_eq!(mentions[0]["mentionType"], "everyone");
-        assert_eq!(mentions[0]["mri"], chat);
-
-        reply.mentions[0].user_id = "19:another@thread.v2".into();
-        assert!(message_body(&reply, None, "1").is_err());
+        assert_eq!(
+            mentions,
+            json!([
+                {"itemid": "0", "mri": chat, "mentionType": "everyone", "displayName": "@everyone"},
+                {"itemid": "1", "mri": ana, "mentionType": "person", "displayName": "Ana"},
+            ])
+        );
     }
 
     #[test]
